@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include "rohint.h"
@@ -8,7 +9,8 @@
 ** DD:name, DD:name(member), a data set name, a data set name with a member.
 ** On RECFM=V data sets the RDW is not part of the pipeline record.  The
 ** output inherits RECFM, LRECL and BLKSIZE from the first file read in the
-** same pipeline, which only matters when it creates the data set. */
+** same pipeline, which only matters when it creates the data set; a new data
+** set gets a default space of 5 cylinders with 20 for extents. */
 
 #define NAMEMAX 56
 
@@ -156,11 +158,13 @@ int roh_stage_fileout(STAGE *s)
        stages are started in order and the first one commits before any other
        has passed level 0 */
     strcpy(mode, "wb,record");
+    if (strncmp(name, "DD:", 3) != 0 && strncmp(name, "dd:", 3) != 0)
+        strcat(mode, ",space=cyl(5,20)");
     if (pl->infmt[0]) {
         char one[8];
         int  i;
 
-        for (i = 0; pl->infmt[i]; i++) one[i] = (char)(pl->infmt[i] | 0x20);
+        for (i = 0; pl->infmt[i]; i++) one[i] = (char)tolower((unsigned char)pl->infmt[i]);
         one[i] = 0;
         sprintf(mode + strlen(mode), ",recfm=%s,lrecl=%d,blksize=%d",
                 one, pl->inlrecl, pl->inblk);
@@ -199,7 +203,7 @@ int roh_stage_fileout(STAGE *s)
                      s->no, len, f->lrecl, name);
             break;
         }
-        if (fwrite(f->buf, 1, out, f->fp) != out) {
+        if (fwrite(f->buf, out, 1, f->fp) != 1) {
             pipe_msg(s, 33, 'E', "stage %d: write error on \"%s\"", s->no, name);
             rc = ROH_E_IO;
             break;
