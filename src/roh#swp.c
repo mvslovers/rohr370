@@ -5,6 +5,7 @@
 
 #ifdef __MVS__
 #include <mvs/recovery.h>
+#include <mvs/storage.h>
 #endif
 
 int roh_stack_new(char **stk, unsigned **guard, unsigned len, int paint)
@@ -45,6 +46,23 @@ unsigned roh_stack_hw(const char *stk, unsigned len, const unsigned *guard)
 
 #ifdef __MVS__
 
+unsigned roh_lcfree(void)
+{
+    unsigned lo = 0, hi = 0x00FFFFC0u, mid;
+    void    *p;
+
+    while (hi - lo > 256u) {
+        mid = lo + (hi - lo) / 2;
+        if ((p = getmain(mid, 0)) != NULL) {
+            freemain(p);
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
 extern void PIPSTART(void);
 
 void roh_swinit(ROHSW *sw, void *stk, unsigned len, void (*fn)(void *),
@@ -74,5 +92,9 @@ int roh_guard(void (*fn)(void *), void *arg)
 {
     return try(fn, arg);
 }
+
+#else
+
+unsigned roh_lcfree(void) { return 0; }
 
 #endif

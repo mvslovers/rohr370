@@ -127,8 +127,8 @@ static void describe(PIPELINE *pl, STAGE *s)
                     s->no, s->name, roh_statename(s), s->waitno);
         break;
     case ROH_ST_BLKCOM:
-        roh_msg(ctx, 3, 'I', "stage %d (%s): %s, level %d, now at %d",
-                s->no, s->name, roh_statename(s), s->target, s->level);
+        roh_msg(ctx, 3, 'I', "stage %d (%s): %s, commit level %d, the others are not there yet",
+                s->no, s->name, roh_statename(s), s->target);
         break;
     default:
         roh_msg(ctx, 3, 'I', "stage %d (%s): %s", s->no, s->name, roh_statename(s));

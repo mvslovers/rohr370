@@ -1,8 +1,6 @@
-#include <stdio.h>
-#include "rohr.h"
+#include "rohint.h"
 
-int main(void)
+int main(int argc, char **argv)
 {
-    printf("ROHR/370 prototype %s (debug)\n", ROHR_VERSION);
-    return 0;
+    return roh_command(argc, argv, ROH_F_PAINT);
 }

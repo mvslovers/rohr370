@@ -132,6 +132,15 @@ static int chk_take(const char *arg, char *err, size_t cap)
     return 1;
 }
 
+static int chk_rohcommit(const char *arg, char *err, size_t cap)
+{
+    const char *rest;
+
+    if (number(arg, &rest) >= 0 && !*rest) return 0;
+    snprintf(err, cap, "rohcommit needs a level");
+    return 1;
+}
+
 static int chk_rohloop(const char *arg, char *err, size_t cap)
 {
     const char *rest;
@@ -290,6 +299,36 @@ static int st_rohloop(STAGE *s)
     return rc == ROH_EOF ? 0 : rc;
 }
 
+/* rohcommit n: commits to level n, then passes the records through.  With a
+   following copy this is the classic deadlock of a stage that waits for the
+   others before it writes, and of a stage that waits for input first. */
+static int st_rohcommit(STAGE *s)
+{
+    const char *rest;
+    long        n = number(pipe_arg(s), &rest);
+    int         rc = pipe_commit(s, 0);
+
+    if (rc == 0) rc = pipe_commit(s, (int)n);
+    return rc ? rc : pass(s);
+}
+
+/* rohprobe: reports the storage taken since the command started, and
+   passes the records through.  Measurement only. */
+static int st_rohprobe(STAGE *s)
+{
+    int rc = pipe_commit(s, 0);
+
+    if (rc) return rc;
+    {
+        ROHCTX  *ctx = pipe_ctx(s);
+        unsigned now = roh_lcfree();
+
+        pipe_msg(s, 92, 'I', "region: largest free block %u bytes at the start, %u now, "
+                 "%u taken", ctx->lc0, now, ctx->lc0 > now ? ctx->lc0 - now : 0);
+    }
+    return pass(s);
+}
+
 /* ---- table ------------------------------------------------------------- */
 static const ROHSTGDEF defs[] = {
     { "LITERAL", 3, ROH_STK_FILTER, st_literal, chk_literal },
@@ -301,6 +340,8 @@ static const ROHSTGDEF defs[] = {
     { "COPY",    4, ROH_STK_FILTER, st_copy,    chk_none    },
     { "TAKE",    4, ROH_STK_FILTER, st_take,    chk_take    },
     { "ROHLOOP", 7, ROH_STK_FILTER, st_rohloop, chk_rohloop },
+    { "ROHCOMMIT", 9, ROH_STK_FILTER, st_rohcommit, chk_rohcommit },
+    { "ROHPROBE", 8, ROH_STK_FILTER, st_rohprobe, chk_none },
     { "<",       1, ROH_STK_FILE,   roh_stage_filein,  roh_check_file },
     { ">",       1, ROH_STK_FILE,   roh_stage_fileout, roh_check_file },
     { NULL, 0, 0, NULL, NULL }

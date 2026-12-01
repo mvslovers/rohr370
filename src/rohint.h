@@ -131,6 +131,7 @@ struct rohctx {
     unsigned long   nswitch;        /* switches into stages, all runs */
     unsigned long   nrun;           /* pipelines run */
     unsigned        nplive;         /* pipelines not yet freed */
+    unsigned        lc0;            /* largest free block at the start (rohprobe) */
 };
 
 /* ---- internal functions -------------------------------------------------- */
@@ -164,6 +165,9 @@ int      roh_stack_ok(const unsigned *guard)                        asm("ROHSTKO
 unsigned roh_stack_hw(const char *stk, unsigned len, const unsigned *guard)
                                                                     asm("ROHSTKHW");
 
+/* the largest free block of the region in bytes (to 256 bytes), 0 on the host */
+unsigned roh_lcfree(void)                                           asm("ROHLCFRE");
+
 /* guarded call: fn(arg) under an ESTAE on MVS, plain on the host.
 ** Returns 0, or the abend code (nonzero) after a retry */
 int roh_guard(void (*fn)(void *), void *arg)                        asm("ROHGUARD");
@@ -188,6 +192,9 @@ int roh_parse(PIPELINE *pl, const char *spec)                       asm("ROHPARS
 ** bytes), returns the length, sets *endp behind it; negative on error */
 int roh_delimstr(const char *p, char *out, size_t cap, const char **endp)
                                                                     asm("ROHDELIM");
+
+/* the command behind the PIPE and PIPEDBG programs (roh#cmd.c) */
+int roh_command(int argc, char **argv, unsigned flags)              asm("ROHCMD");
 
 /* ---- file stage support (roh#file.c) ------------------------------------- */
 int roh_stage_filein(STAGE *s)                                      asm("ROHFIN");

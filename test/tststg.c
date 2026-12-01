@@ -106,6 +106,15 @@ int main(void)
     rc = run(ctx, "literal x | locate /x/ | count | console");
     CHECK(rc == 0, "literal x | locate /x/ | count | console");
 
+    printf("--- stall in specification form ---\n");
+    rc = run(ctx, "rohcommit 1 | copy | hole");
+    CHECK(rc == ROH_E_STALL, "a stage that waits for the others to commit, and one that waits for input");
+    CHECK(strstr(msgbuf, "ROH002E pipeline stalled: 4 stage(s) alive") != NULL, "the stall message");
+    CHECK(strstr(msgbuf, "ROH004E cycle: ") != NULL, "the cycle message");
+    CHECK(strstr(msgbuf, "stage 1 (ROHCOMMIT)") != NULL && strstr(msgbuf, "stage 2 (COPY)") != NULL,
+          "the stage states are listed");
+    expect(ctx, "rohcommit 0 | copy | hole", "");
+
     printf("--- return code ---\n");
     CHECK(run(ctx, "literal x | frobnicate") == ROH_E_STAGE, "an unknown stage is ROH_E_STAGE");
 

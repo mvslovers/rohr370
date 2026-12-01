@@ -26,6 +26,12 @@ sources = ["src/pipedbg.c"]
 rent = true
 reus = true
 
+# Leak measurement: N pipelines in one session.
+[module.PIPELEAK]
+sources = ["src/pipeleak.c"]
+rent = true
+reus = true
+
 [tests]
 rent = false        # mbtcheck.h keeps file-static counters
 reus = false
@@ -40,4 +46,8 @@ host = false
 
 # Record I/O of the file stages exists on MVS only.
 [test.TSTFILE]
+host = false
+
+# A real abend needs MVS.
+[test.TSTABEND]
 host = false
