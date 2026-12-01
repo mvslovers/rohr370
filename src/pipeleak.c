@@ -5,7 +5,8 @@
 
 /* Leak measurement: runs the same pipeline N times in one session and
 ** reports the region state after runs 1, 10, 100, ... and the last.
-** PARM: count, then the pipeline specification. */
+** PARM: count, then the pipeline specification (the words after the count
+** are joined: a TSO command line arrives split at the blanks). */
 
 static void quiet(void *u, const char *line)
 {
@@ -16,7 +17,7 @@ static void quiet(void *u, const char *line)
 int main(int argc, char **argv)
 {
     ROHCTX  *ctx;
-    char    *spec;
+    char     spec[1024];
     unsigned lc0, lc;
     int      n, i, rc = 0, next = 1;
 
@@ -25,7 +26,15 @@ int main(int argc, char **argv)
         return 16;
     }
     n = atoi(argv[1]);
-    spec = argv[2];
+    spec[0] = '\0';
+    for (i = 2; i < argc; i++) {
+        if (strlen(spec) + strlen(argv[i]) + 2 > sizeof spec) {
+            printf("ROH010E specification too long\n");
+            return 16;
+        }
+        if (i > 2) strcat(spec, " ");
+        strcat(spec, argv[i]);
+    }
     ctx = roh_open(0);
     if (!ctx) return 20;
     roh_setmsg(ctx, quiet, NULL);

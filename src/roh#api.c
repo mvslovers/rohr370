@@ -7,37 +7,29 @@
 ** the stage that received it, because the producer only runs again when the
 ** consumer blocks. */
 
-static void wake_prod(STREAM *st)
-{
-    STAGE *p = st->prod;
+/* macros, not functions: on this machine a call costs as much as a switch */
+#define WAKE_PROD(st) do {                                              \
+        STAGE *p_ = (st)->prod;                                         \
+        if (p_->state == ROH_ST_BLKOUT && p_->waitno == (st)->prodno)   \
+            ROH_READY(p_->pl, p_);                                      \
+    } while (0)
 
-    if (p->state == ROH_ST_BLKOUT && p->waitno == st->prodno)
-        roh_ready(p->pl, p);
-}
-
-static void wake_cons(STREAM *st)
-{
-    STAGE *c = st->cons;
-
-    if (c->state == ROH_ST_BLKIN && c->waitno == st->consno)
-        roh_ready(c->pl, c);
-}
+#define WAKE_CONS(st) do {                                              \
+        STAGE *c_ = (st)->cons;                                         \
+        if (c_->state == ROH_ST_BLKIN && c_->waitno == (st)->consno)    \
+            ROH_READY(c_->pl, c_);                                      \
+    } while (0)
 
 /* side ROH_INPUT: the consumer severs; ROH_OUTPUT: the producer severs */
 void roh_sever_stream(STREAM *st, int side)
 {
     if (side == ROH_INPUT) {
         st->state |= ROH_SM_SEVCONS;
-        wake_prod(st);
+        WAKE_PROD(st);
     } else {
         st->state |= ROH_SM_SEVPROD;
-        wake_cons(st);
+        WAKE_CONS(st);
     }
-}
-
-static int implicit_commit(STAGE *s)
-{
-    return s->level < 0 ? pipe_commit(s, 0) : 0;
 }
 
 int pipe_commit(STAGE *s, int level)
@@ -65,7 +57,7 @@ int pipe_peekto(STAGE *s, int stream, const char **rec, int *len)
     STREAM *st;
     int     rc;
 
-    if ((rc = implicit_commit(s)) != 0) return rc;
+    if (s->level < 0 && (rc = pipe_commit(s, 0)) != 0) return rc;
     if (s->pl->aborting) return ROH_E_ABORT;
     st = (stream >= 0 && stream < ROH_NSTR) ? s->in[stream] : NULL;
     if (!st || (st->state & ROH_SM_SEVCONS)) return ROH_EOF;
@@ -84,12 +76,20 @@ int pipe_peekto(STAGE *s, int stream, const char **rec, int *len)
 int pipe_readto(STAGE *s, int stream, const char **rec, int *len)
 {
     STREAM *st;
-    int     rc = pipe_peekto(s, stream, rec, len);
+    int     rc;
 
-    if (rc) return rc;
-    st = s->in[stream];
+    /* the usual case, right after a peek: the record is there */
+    st = (stream >= 0 && stream < ROH_NSTR) ? s->in[stream] : NULL;
+    if (st && s->level >= 0 && !s->pl->aborting && (st->state & ROH_SM_OFFER)
+        && !(st->state & ROH_SM_SEVCONS)) {
+        *rec = st->rec;
+        *len = st->len;
+    } else {
+        if ((rc = pipe_peekto(s, stream, rec, len)) != 0) return rc;
+        st = s->in[stream];
+    }
     st->state &= (unsigned char)~ROH_SM_OFFER;
-    wake_prod(st);
+    WAKE_PROD(st);
     return 0;
 }
 
@@ -98,7 +98,7 @@ int pipe_output(STAGE *s, int stream, const char *rec, int len)
     STREAM *st;
     int     rc;
 
-    if ((rc = implicit_commit(s)) != 0) return rc;
+    if (s->level < 0 && (rc = pipe_commit(s, 0)) != 0) return rc;
     if (s->pl->aborting) return ROH_E_ABORT;
     if (len < 0 || len > 32767) return ROH_E_ARG;
     st = (stream >= 0 && stream < ROH_NSTR) ? s->out[stream] : NULL;
@@ -106,7 +106,7 @@ int pipe_output(STAGE *s, int stream, const char *rec, int len)
     st->rec = rec;
     st->len = len;
     st->state |= ROH_SM_OFFER;
-    wake_cons(st);
+    WAKE_CONS(st);
     s->waitno = stream;
     while (st->state & ROH_SM_OFFER) {
         if (st->state & ROH_SM_SEVCONS) {

@@ -288,7 +288,7 @@ static int st_take(STAGE *s)
    measurements */
 static int st_rohloop(STAGE *s)
 {
-    const char *arg = pipe_arg(s), *text;
+    const char *arg = pipe_arg(s), *text = arg;
     long        n = number(arg, &text), i;
     int         rc = pipe_commit(s, 0);
 

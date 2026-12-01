@@ -102,6 +102,7 @@ struct pipeline {
     STAGE          *first, *last;
     STAGE          *rhead, *rtail;  /* ready list */
     STAGE          *cur;            /* stage that runs now */
+    STAGE          *yield;          /* stage that last switched to the dispatcher */
     STREAM         *streams;
     char           *spec;           /* private copy of the specification */
     char           *dstk;           /* dispatcher stack */
@@ -150,6 +151,14 @@ void *roh_callerframe(void)                                         asm("ROHFRAM
 
 /* ready list and wake-up (roh#disp.c) */
 void roh_ready(PIPELINE *pl, STAGE *s)                              asm("ROHREADY");
+/* the same as a macro for the hot path: a call costs as much as a switch */
+#define ROH_READY(pl, st) do {                                          \
+        STAGE *r_ = (st);                                               \
+        r_->state = ROH_ST_READY;                                       \
+        r_->rnext = NULL;                                               \
+        if ((pl)->rtail) (pl)->rtail->rnext = r_; else (pl)->rhead = r_; \
+        (pl)->rtail = r_;                                               \
+    } while (0)
 void roh_stage_ended(PIPELINE *pl, STAGE *s)                        asm("ROHENDED");
 void roh_abort(PIPELINE *pl, int err)                               asm("ROHABORT");
 int  roh_block(STAGE *s, int state)                                 asm("ROHBLOCK");

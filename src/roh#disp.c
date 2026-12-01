@@ -22,10 +22,7 @@ const char *roh_statename(STAGE *s)
 
 void roh_ready(PIPELINE *pl, STAGE *s)
 {
-    s->state = ROH_ST_READY;
-    s->rnext = NULL;
-    if (pl->rtail) pl->rtail->rnext = s; else pl->rhead = s;
-    pl->rtail = s;
+    ROH_READY(pl, s);
 }
 
 static STAGE *ready_pop(PIPELINE *pl)
@@ -69,12 +66,34 @@ void roh_commit_check(PIPELINE *pl)
         if (s->state == ROH_ST_BLKCOM && s->target <= min) roh_ready(pl, s);
 }
 
+/* A stage that cannot go on hands control straight to the next ready stage;
+** the dispatcher only runs when nothing is ready or a stage has ended.  The
+** guard words of the stage are checked on the way out. */
 int roh_block(STAGE *s, int state)
 {
     PIPELINE *pl = s->pl;
+    STAGE    *n;
 
     s->state = state;
-    roh_swap(&s->sw, &pl->dsw);
+    if (s->guard[0] != ROH_GUARD1 || s->guard[1] != ROH_GUARD2) {
+        s->rc = ROH_E_OVERFLOW;
+        s->state = ROH_ST_ENDED;
+        n = NULL;
+    } else if ((n = pl->rhead) != NULL) {
+        pl->rhead = n->rnext;
+        if (!pl->rhead) pl->rtail = NULL;
+        n->rnext = NULL;
+    }
+    pl->ctx->nswitch++;
+    if (n) {
+        n->state = ROH_ST_RUN;
+        pl->cur = n;
+        roh_swap(&s->sw, &n->sw);
+    } else {
+        pl->yield = s;
+        pl->cur = NULL;
+        roh_swap(&s->sw, &pl->dsw);
+    }
     return pl->aborting ? ROH_E_ABORT : 0;
 }
 
@@ -197,6 +216,8 @@ static void stage_main(void *arg)
 
     s->rc = s->fn(s);
     s->state = ROH_ST_ENDED;
+    s->pl->yield = s;
+    s->pl->ctx->nswitch++;
     roh_swap(&s->sw, &s->pl->dsw);
 }
 
@@ -229,18 +250,19 @@ static void dispatch(void *arg)
         }
         s->state = ROH_ST_RUN;
         pl->cur = s;
-        ctx->nswitch += 2;
+        ctx->nswitch++;
         roh_swap(&pl->dsw, &s->sw);
+        /* whichever stage ran last gave control back */
+        s = pl->yield;
         pl->cur = NULL;
-        if (!roh_stack_ok(s->guard)) {
-            roh_msg(ctx, 1, 'E', "stack overflow in stage %d (%s), stack of %u bytes",
-                    s->no, s->name, s->stklen);
-            s->rc = ROH_E_OVERFLOW;
-            s->state = ROH_ST_ENDED;
+        if (s->state == ROH_ST_ENDED) {
+            if (!roh_stack_ok(s->guard)) {
+                roh_msg(ctx, 1, 'E', "stack overflow in stage %d (%s), stack of %u bytes",
+                        s->no, s->name, s->stklen);
+                s->rc = ROH_E_OVERFLOW;
+            }
             roh_stage_ended(pl, s);
-            continue;
         }
-        if (s->state == ROH_ST_ENDED) roh_stage_ended(pl, s);
     }
     roh_swap(&pl->dsw, &pl->msw);
 }

@@ -53,8 +53,8 @@ unsigned roh_lcfree(void)
 
     while (hi - lo > 256u) {
         mid = lo + (hi - lo) / 2;
-        if ((p = getmain(mid, 0)) != NULL) {
-            freemain(p);
+        if ((p = __getmsp(mid, 0)) != NULL) {
+            __freem(p);
             lo = mid;
         } else {
             hi = mid;

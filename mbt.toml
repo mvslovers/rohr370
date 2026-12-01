@@ -10,6 +10,9 @@ mbt = "3.2"
 
 # Prototype (architecture.md 8.2): no distribution, no SMP package.
 
+[build]
+cflags = ["-std=gnu99", "-O2"]
+
 # Shared code, linked into every module and test.
 [internal]
 sources = ["src/roh#*.c", "asm/pipswap.asm"]
@@ -31,6 +34,18 @@ reus = true
 sources = ["src/pipeleak.c"]
 rent = true
 reus = true
+
+# Baseline for the throughput measurement: libc370 record copy, no pipeline.
+[module.ROHCOPY]
+sources = ["src/rohcopy.c"]
+rent = true
+reus = true
+
+# The cost of the switch alone (context switch measurement).
+[module.ROHSWB]
+sources = ["src/rohswb.c"]
+rent = false
+reus = false
 
 [tests]
 rent = false        # mbtcheck.h keeps file-static counters
