@@ -1,0 +1,35 @@
+schema = 3
+
+[project]
+name = "rohr370"
+version = "0.1.0-dev"
+kind = "application"
+
+[toolchain]
+mbt = "3.2"
+
+# Prototype (architecture.md 8.2): no distribution, no SMP package.
+
+# Shared code, linked into every module and test.
+[internal]
+sources = ["src/roh#*.c"]
+
+# The prototype program. PIPE is the command verb of the product; PIPEDBG
+# is the same program with stack painting switched on.
+[module.PIPE]
+sources = ["src/pipe.c"]
+rent = true
+reus = true
+
+[module.PIPEDBG]
+sources = ["src/pipedbg.c"]
+rent = true
+reus = true
+
+[tests]
+rent = false        # mbtcheck.h keeps file-static counters
+reus = false
+
+# The host tests link the shared code as well; PIPSWAP has a host fake.
+[build.host]
+sources = ["src/roh#*.c"]
