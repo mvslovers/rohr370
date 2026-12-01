@@ -116,6 +116,9 @@ struct pipeline {
     int             aborting;
     int             rc;
     int             depth;
+    char            infmt[8];       /* RECFM of the first file read, "" if none */
+    int             inlrecl;        /* its LRECL */
+    int             inblk;          /* its BLKSIZE */
 };
 
 struct rohctx {
@@ -189,5 +192,6 @@ int roh_delimstr(const char *p, char *out, size_t cap, const char **endp)
 /* ---- file stage support (roh#file.c) ------------------------------------- */
 int roh_stage_filein(STAGE *s)                                      asm("ROHFIN");
 int roh_stage_fileout(STAGE *s)                                     asm("ROHFOUT");
+int roh_check_file(const char *arg, char *err, size_t cap)          asm("ROHCHKF");
 
 #endif

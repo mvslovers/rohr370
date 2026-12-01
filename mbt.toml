@@ -33,3 +33,7 @@ reus = false
 # The host tests link the shared code as well; PIPSWAP has a host fake.
 [build.host]
 sources = ["src/roh#*.c", "host/pipswap.c"]
+
+# A real stack overflow needs the MVS stack model (upward frames).
+[test.TSTOVFL]
+host = false
