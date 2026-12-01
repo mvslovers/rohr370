@@ -1,0 +1,68 @@
+schema = 3
+
+[project]
+name = "rohr370"
+version = "0.1.0-dev"
+kind = "application"
+
+[toolchain]
+mbt = "3.2"
+
+# Prototype (architecture.md 8.2): no distribution, no SMP package.
+
+[build]
+cflags = ["-std=gnu99", "-O2"]
+
+# Shared code, linked into every module and test.
+[internal]
+sources = ["src/roh#*.c", "asm/pipswap.asm"]
+
+# The prototype program. PIPE is the command verb of the product; PIPEDBG
+# is the same program with stack painting switched on.
+[module.PIPE]
+sources = ["src/pipe.c"]
+rent = true
+reus = true
+
+[module.PIPEDBG]
+sources = ["src/pipedbg.c"]
+rent = true
+reus = true
+
+# Leak measurement: N pipelines in one session.
+[module.PIPELEAK]
+sources = ["src/pipeleak.c"]
+rent = true
+reus = true
+
+# Baseline for the throughput measurement: libc370 record copy, no pipeline.
+[module.ROHCOPY]
+sources = ["src/rohcopy.c"]
+rent = true
+reus = true
+
+# The cost of the switch alone (context switch measurement).
+[module.ROHSWB]
+sources = ["src/rohswb.c"]
+rent = false
+reus = false
+
+[tests]
+rent = false        # mbtcheck.h keeps file-static counters
+reus = false
+
+# The host tests link the shared code as well; PIPSWAP has a host fake.
+[build.host]
+sources = ["src/roh#*.c", "host/pipswap.c"]
+
+# A real stack overflow needs the MVS stack model (upward frames).
+[test.TSTOVFL]
+host = false
+
+# Record I/O of the file stages exists on MVS only.
+[test.TSTFILE]
+host = false
+
+# A real abend needs MVS.
+[test.TSTABEND]
+host = false

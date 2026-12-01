@@ -1,0 +1,7 @@
+build/
+dist/
+.mbt/
+compile_commands.json
+.cache/
+.DS_Store
+__pycache__/
