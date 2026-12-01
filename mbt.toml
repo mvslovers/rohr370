@@ -12,7 +12,7 @@ mbt = "3.2"
 
 # Shared code, linked into every module and test.
 [internal]
-sources = ["src/roh#*.c"]
+sources = ["src/roh#*.c", "asm/pipswap.asm"]
 
 # The prototype program. PIPE is the command verb of the product; PIPEDBG
 # is the same program with stack painting switched on.
@@ -32,4 +32,4 @@ reus = false
 
 # The host tests link the shared code as well; PIPSWAP has a host fake.
 [build.host]
-sources = ["src/roh#*.c"]
+sources = ["src/roh#*.c", "host/pipswap.c"]
