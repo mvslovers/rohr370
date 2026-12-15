@@ -166,8 +166,9 @@ record): 14.6 us per record and 1.83 us per switch (median of 7 runs, 14.4 to 16
   left above the plain block copy is the start-up of the program
   (0.07 s for a pipeline of one record against 0.00 s for an
   IEFBR14 step), not per-record work.
-- The leaner switch path takes 36 per cent off the pipeline without I/O and 15 per cent off the record copy off the record path; it does
-  not reach the criterion on its own.
+- The leaner switch path takes 36 per cent off the pipeline without I/O
+  and 15 per cent off the record copy; it does not reach the criterion on
+  its own.
 - The profile of the switch path (instruction counts on the listing, cost
   per call and per switch) is in architecture.md §9.2.
 
@@ -181,4 +182,5 @@ Against a throw-away target container NAME, in this order:
    TSTDISP and TSTABEND on the target)
 4. `mbt run measure --target NAME -- setup` (once; creates the big file)
 5. `mbt run measure --target NAME -- 1 2 3 4 5 6 7 --runs 5`
-6. for the second pass of row 1: `mbt run measure --target NAME -- 1a 1b 7 --runs 7`
+6. `mbt run measure --target NAME -- 1a 1b 7 --runs 7` (the second pass of
+   row 1: switch cost, block passing, switches per record)

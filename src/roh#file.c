@@ -10,8 +10,9 @@
 /* The file stages "<" and ">": one record of a data set per pipeline record,
 ** libc370 RFILE and stdio in record mode.  Data sets are named as fopen() takes them:
 ** DD:name, DD:name(member), a data set name, a data set name with a member.
-** On RECFM=V data sets the RDW is not part of the pipeline record.  The
-** output inherits RECFM, LRECL and BLKSIZE from the first file read in the
+** On RECFM=V data sets the RDW is not part of the pipeline record; a
+** RECFM=U data set is read and written as blocks of their own length, a
+** record is the block.  The output inherits RECFM, LRECL and BLKSIZE from the first file read in the
 ** same pipeline, which only matters when it creates the data set; a new data
 ** set gets a default space of 5 cylinders with 20 for extents. */
 
@@ -44,7 +45,10 @@ int roh_check_file(const char *arg, char *err, size_t cap)
    exist yet, or a DD without DCB, is created through stdio, which takes
    RECFM and LRECL from the first file read in the pipeline.  RFILE does not
    report BLKSIZE and the blocking: the new data set is blocked (FB, VB) with
-   a block of at most 27 998 bytes. */
+   a block of at most 27 998 bytes.  Both interfaces take an F or U record
+   where it is: rwrite and fwrite pad F to LRECL and write a U record as a
+   block of its own length, so the stage copies only V records (the RDW)
+   and the F record of 0 bytes that neither interface writes as such. */
 typedef struct filepriv {
     RFILE  *rf;
     FILE   *fp;
@@ -200,15 +204,22 @@ int roh_stage_fileout(STAGE *s)
                 memcpy(f->buf + 4, rec, (size_t)len);
                 out = (size_t)len + 4;
             }
-        } else if (len > f->lrecl || (f->isu && len == 0)) bad = 1;
-        else if (f->rf && len > 0) {
-            /* RFILE takes the record where it is: it pads F to LRECL and
-               writes a U record as a block of its own length */
+        } else if (len > f->lrecl) bad = 1;
+        else if (f->isu && len == 0) {
+            /* a block of 0 bytes cannot be written; rwrite would take the
+               size as LRECL and write the buffer, fwrite writes nothing */
+            pipe_msg(s, 35, 'E', "stage %d: a record of 0 bytes cannot be written to \"%s\" (RECFM=U)",
+                     s->no, name);
+            rc = ROH_E_IO;
+            break;
+        } else if (len > 0) {
+            /* F and U go where they are, through RFILE and stdio alike */
             data = rec;
             out = (size_t)len;
         } else {
-            memcpy(f->buf, rec, (size_t)len);
-            memset(f->buf + len, ' ', (size_t)(f->lrecl - len));
+            /* a blank F record of LRECL bytes: rwrite reads a size of 0 as
+               LRECL, fwrite writes nothing, so the stage builds it */
+            memset(f->buf, ' ', (size_t)f->lrecl);
             out = (size_t)f->lrecl;
         }
         if (bad) {

@@ -31,7 +31,7 @@ as our own decision.
 | The dispatcher hands the processor directly from a blocking stage to the next ready stage and runs only when nothing is ready or a stage has ended | own decision | 2026-12-01 |
 | The count of switches is the count of machine-level context switches | own decision | 2026-12-01 |
 | Region storage of a run is the drop of the largest free block of the region, measured to 256 bytes | own decision | 2026-12-01 |
-| Messages with the prefix `ROH` (numbers 001 to 015, 020, 030 to 034, 090 to 094): own numbers and texts | own decision | 2026-12-01 |
+| Messages with the prefix `ROH` (numbers 001 to 015, 020, 030 to 035, 090 to 094): own numbers and texts | own decision | 2026-12-01 |
 | A `<` whose consumer takes blocks offers each block as one record; `>` writes it as one block (block passing between adjacent file stages, architecture.md 9.3) | own decision | 2026-12-15 |
-| A RECFM=U data set is read and written as blocks of their own length: a record is the block | own decision, from the libc370 headers | 2026-12-15 |
+| A RECFM=U data set is read and written as blocks of their own length, through RFILE and stdio alike: a record is the block; a record of 0 bytes cannot be written to it (`ROH035E`) | own decision, from the libc370 headers | 2026-12-15 |
 | The stage API blocks without a call but the machine switch; a waiting `readto` blocks in place | own decision | 2026-12-15 |

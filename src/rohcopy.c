@@ -49,24 +49,29 @@ static int copy_rfile(void)
 
 static int copy_block(void)
 {
-    RFILE *in, *out;
+    RFILE *in = NULL, *out = NULL;
     char  *buf = malloc(32768);
     size_t len;
-    long   n = 0;
+    long   n = -1;
 
     if (!buf) return -1;
-    if (ropen("DD:IN", 0, &in) != 0 || ropen("DD:OUT", 1, &out) != 0) return -1;
+    if (ropen("DD:IN", 0, &in) != 0 || ropen("DD:OUT", 1, &out) != 0) goto done;
     if (in->recfm != RFILE_RECFM_U || out->recfm != RFILE_RECFM_U
         || in->lrecl > 32768 || out->lrecl < in->lrecl) {
         printf("ROH021E BLOCK needs both DDs as RECFM=U, same BLKSIZE\n");
-        return -1;
+        goto done;
     }
+    n = 0;
     while (rread(in, buf, &len) == 0) {
-        if (rwrite(out, buf, len) != 0) return -1;
+        if (rwrite(out, buf, len) != 0) {
+            n = -1;
+            break;
+        }
         n++;
     }
-    rclose(in);
-    if (rclose(out) != 0) return -1;
+done:
+    if (in) rclose(in);
+    if (out && rclose(out) != 0) n = -1;
     free(buf);
     return (int)n;
 }

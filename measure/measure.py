@@ -273,7 +273,8 @@ def m1b(runs):
              + pipe_step("VCOUNT", "< DD:IN | count chars | console", fb_in)
              + pipe_step("VLINES", "< DD:IN | count | console", fb_in)
              + "//DELB2 EXEC PGM=IEFBR14\n"
-             f"//B DD DSN={DS_B},DISP=(OLD,DELETE)\n")
+             f"//B DD DSN={DS_B},DISP=(MOD,DELETE),\n"
+             "//         UNIT=SYSDA,SPACE=(TRK,1)\n")
     st, _ = run("ROHM1B", body, "m1b-blocks")
     r = {}
     g = [st[f"B0K{k}"]["cpu"] for k in range(runs)]

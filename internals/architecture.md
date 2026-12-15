@@ -650,25 +650,27 @@ call cost 1.5 to 1.7 times the switch.
 
 **The path of one record.** `rohloop | hole` moves one record over one
 stream with two switches and nothing else. Counted on the listing, the
-prototype as merged ran about 450 instructions per record:
+prototype as merged ran about 500 instructions per record (the rows add
+up to 496):
 
 | Part of the path | Instructions | Share |
 |---|---|---|
-| Linkage of six C calls (`strlen`, `pipe_output`, `roh_block` twice, `pipe_readto`, `pipe_peekto`): prologue, epilogue, argument stores | about 130 | 29 % |
-| The two machine switches with their call sequences | 26 | 6 % |
-| `pipe_output` body: level and abort checks, bounds of length and stream, severed flags, offer, wake-up of the consumer on the ready list, re-check after the switch | about 90 | 20 % |
-| `pipe_readto` falling through to `pipe_peekto` (no record offered yet), then the consume and the wake-up of the producer | about 115 | 26 % |
-| `roh_block` twice: dequeue from the ready list, guard words, counter, switch | about 100 | 22 % |
-| Stage loops of `rohloop` and `hole` | about 35 | 8 % |
+| Linkage of six C calls (`strlen`, `pipe_output`, `roh_block` twice, `pipe_readto`, `pipe_peekto`): prologue, epilogue, argument stores | about 130 | 26 % |
+| The two machine switches with their call sequences | 26 | 5 % |
+| `pipe_output` body: level and abort checks, bounds of length and stream, severed flags, offer, wake-up of the consumer on the ready list, re-check after the switch | about 90 | 18 % |
+| `pipe_readto` falling through to `pipe_peekto` (no record offered yet), then the consume and the wake-up of the producer | about 115 | 23 % |
+| `roh_block` twice: dequeue from the ready list, guard words, counter, switch | about 100 | 20 % |
+| Stage loops of `rohloop` and `hole` | about 35 | 7 % |
 
-Of the roughly 225 instructions per switch, the switch counter takes 4
+Of the roughly 250 instructions per switch, the switch counter takes 4
 and the guard check 7. Measured, the same path cost 6.5 to 10.6 us per
 record in the two jobs of this pass (0.73 and 1.14 s minus the 0.08 s
-start-up, 100 000 records), 14 to 23 ns per instruction depending on host
+start-up, 100 000 records), 13 to 21 ns per instruction depending on host
 load, in the same proportion as the two `ROHSWB` steps of the same jobs. So the 3 us around `PIPSWAP`
-are not one thing: about a third is call linkage, the rest is the state
-bookkeeping a generic stage API does on every call, and the dispatcher's
-counters and guard are under five per cent of it.
+are not one thing: about a quarter is call linkage, three fifths (the
+three rows `pipe_output`, `pipe_readto`, `roh_block`: 305 instructions,
+61 %) the state bookkeeping a generic stage API does on every call, and
+the dispatcher's counters and guard are under five per cent of it.
 
 **What cutting the path gains.** A variant with no call but the switch on
 the hot path (`roh_block` inlined into the stage API, `pipe_readto`
@@ -771,7 +773,9 @@ blocks; the product negotiates them:
 - *Deviations we must document:* a RECFM=U data set on either side is
   handled as blocks of its own length (a record is the block), which is
   what a user of such a data set expects on MVS and what the measurement
-  relied on.
+  relied on. `>` writes a U block through RFILE and stdio alike at its own
+  length; a record of 0 bytes cannot become a block and ends the stage
+  with `ROH035E`.
 
 ### 9.4 Switches per record
 
