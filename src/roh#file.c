@@ -187,7 +187,8 @@ int roh_stage_fileout(STAGE *s)
     if ((rc = pipe_commit(s, 0)) != 0) return rc;
 
     while ((rc = pipe_readto(s, 0, &rec, &len)) == 0) {
-        size_t out = 0;
+        const char *data = f->buf;
+        size_t      out = 0;
 
         bad = 0;
         if (f->isv) {
@@ -199,10 +200,11 @@ int roh_stage_fileout(STAGE *s)
                 memcpy(f->buf + 4, rec, (size_t)len);
                 out = (size_t)len + 4;
             }
-        } else if (len > f->lrecl) bad = 1;
-        else if (f->isu) {
-            /* RECFM=U: the record is the block, written with its length */
-            memcpy(f->buf, rec, (size_t)len);
+        } else if (len > f->lrecl || (f->isu && len == 0)) bad = 1;
+        else if (f->rf && len > 0) {
+            /* RFILE takes the record where it is: it pads F to LRECL and
+               writes a U record as a block of its own length */
+            data = rec;
             out = (size_t)len;
         } else {
             memcpy(f->buf, rec, (size_t)len);
@@ -215,7 +217,7 @@ int roh_stage_fileout(STAGE *s)
             rc = ROH_E_IO;
             break;
         }
-        if (f->rf ? rwrite(f->rf, f->buf, out) != 0 : fwrite(f->buf, out, 1, f->fp) != 1) {
+        if (f->rf ? rwrite(f->rf, data, out) != 0 : fwrite(data, out, 1, f->fp) != 1) {
             pipe_msg(s, 33, 'E', "stage %d: write error on \"%s\"", s->no, name);
             rc = ROH_E_IO;
             break;

@@ -69,7 +69,7 @@ int pipe_peekto(STAGE *s, int stream, const char **rec, int *len)
         }
         if (st->state & ROH_SM_SEVPROD) return ROH_EOF;
         s->waitno = stream;
-        if ((rc = roh_block(s, ROH_ST_BLKIN)) != 0) return rc;
+        if ((rc = roh_block_inl(s, ROH_ST_BLKIN)) != 0) return rc;
     }
 }
 
@@ -78,19 +78,24 @@ int pipe_readto(STAGE *s, int stream, const char **rec, int *len)
     STREAM *st;
     int     rc;
 
-    /* the usual case, right after a peek: the record is there */
+    if (s->level < 0 && (rc = pipe_commit(s, 0)) != 0) return rc;
+    if (s->pl->aborting) return ROH_E_ABORT;
     st = (stream >= 0 && stream < ROH_NSTR) ? s->in[stream] : NULL;
-    if (st && s->level >= 0 && !s->pl->aborting && (st->state & ROH_SM_OFFER)
-        && !(st->state & ROH_SM_SEVCONS)) {
-        *rec = st->rec;
-        *len = st->len;
-    } else {
-        if ((rc = pipe_peekto(s, stream, rec, len)) != 0) return rc;
-        st = s->in[stream];
+    if (!st || (st->state & ROH_SM_SEVCONS)) return ROH_EOF;
+    /* a readto that waits blocks here, not through peekto: one call less
+       on the path a sink takes for every record */
+    for (;;) {
+        if (st->state & ROH_SM_OFFER) {
+            *rec = st->rec;
+            *len = st->len;
+            st->state &= (unsigned char)~ROH_SM_OFFER;
+            WAKE_PROD(st);
+            return 0;
+        }
+        if (st->state & ROH_SM_SEVPROD) return ROH_EOF;
+        s->waitno = stream;
+        if ((rc = roh_block_inl(s, ROH_ST_BLKIN)) != 0) return rc;
     }
-    st->state &= (unsigned char)~ROH_SM_OFFER;
-    WAKE_PROD(st);
-    return 0;
 }
 
 int pipe_output(STAGE *s, int stream, const char *rec, int len)
@@ -113,7 +118,7 @@ int pipe_output(STAGE *s, int stream, const char *rec, int len)
             st->state &= (unsigned char)~ROH_SM_OFFER;
             return ROH_EOF;
         }
-        if ((rc = roh_block(s, ROH_ST_BLKOUT)) != 0) {
+        if ((rc = roh_block_inl(s, ROH_ST_BLKOUT)) != 0) {
             st->state &= (unsigned char)~ROH_SM_OFFER;
             return rc;
         }

@@ -162,6 +162,40 @@ void roh_ready(PIPELINE *pl, STAGE *s)                              asm("ROHREAD
 void roh_stage_ended(PIPELINE *pl, STAGE *s)                        asm("ROHENDED");
 void roh_abort(PIPELINE *pl, int err)                               asm("ROHABORT");
 int  roh_block(STAGE *s, int state)                                 asm("ROHBLOCK");
+
+/* The same as roh_block, inlined into the stage API: a stage that cannot go
+** on hands control straight to the next ready stage; the dispatcher only
+** runs when nothing is ready or a stage has ended.  The guard words of the
+** stage are checked on the way out.  On this target a call costs about as
+** much as the machine switch itself (two of them were a quarter of the
+** switch path), so the hot path has no call but the switch. */
+static inline int roh_block_inl(STAGE *s, int state)
+{
+    PIPELINE *pl = s->pl;
+    STAGE    *n;
+
+    s->state = state;
+    if (s->guard[0] != ROH_GUARD1 || s->guard[1] != ROH_GUARD2) {
+        s->rc = ROH_E_OVERFLOW;
+        s->state = ROH_ST_ENDED;
+        n = NULL;
+    } else if ((n = pl->rhead) != NULL) {
+        pl->rhead = n->rnext;
+        if (!pl->rhead) pl->rtail = NULL;
+        n->rnext = NULL;
+    }
+    pl->ctx->nswitch++;
+    if (n) {
+        n->state = ROH_ST_RUN;
+        pl->cur = n;
+        roh_swap(&s->sw, &n->sw);
+    } else {
+        pl->yield = s;
+        pl->cur = NULL;
+        roh_swap(&s->sw, &pl->dsw);
+    }
+    return pl->aborting ? ROH_E_ABORT : 0;
+}
 void roh_commit_check(PIPELINE *pl)                                 asm("ROHCOMCK");
 void roh_sever_stream(struct stream *st, int side)                  asm("ROHSEVER");
 const char *roh_statename(STAGE *s)                                 asm("ROHSTNAM");

@@ -66,35 +66,11 @@ void roh_commit_check(PIPELINE *pl)
         if (s->state == ROH_ST_BLKCOM && s->target <= min) roh_ready(pl, s);
 }
 
-/* A stage that cannot go on hands control straight to the next ready stage;
-** the dispatcher only runs when nothing is ready or a stage has ended.  The
-** guard words of the stage are checked on the way out. */
+/* the out-of-line form of roh_block_inl (rohint.h), for callers off the
+** hot path */
 int roh_block(STAGE *s, int state)
 {
-    PIPELINE *pl = s->pl;
-    STAGE    *n;
-
-    s->state = state;
-    if (s->guard[0] != ROH_GUARD1 || s->guard[1] != ROH_GUARD2) {
-        s->rc = ROH_E_OVERFLOW;
-        s->state = ROH_ST_ENDED;
-        n = NULL;
-    } else if ((n = pl->rhead) != NULL) {
-        pl->rhead = n->rnext;
-        if (!pl->rhead) pl->rtail = NULL;
-        n->rnext = NULL;
-    }
-    pl->ctx->nswitch++;
-    if (n) {
-        n->state = ROH_ST_RUN;
-        pl->cur = n;
-        roh_swap(&s->sw, &n->sw);
-    } else {
-        pl->yield = s;
-        pl->cur = NULL;
-        roh_swap(&s->sw, &pl->dsw);
-    }
-    return pl->aborting ? ROH_E_ABORT : 0;
+    return roh_block_inl(s, state);
 }
 
 /* A stage that returned: its streams are severed on both sides, so that
