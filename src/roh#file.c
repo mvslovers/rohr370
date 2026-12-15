@@ -50,6 +50,7 @@ typedef struct filepriv {
     FILE   *fp;
     char   *buf;
     int     isv;
+    int     isu;
     int     lrecl;
 } FILEPRIV;
 
@@ -76,6 +77,8 @@ static FILEPRIV *fopened(STAGE *s, RFILE *rf, FILE *fp)
         f->lrecl = rf ? rf->lrecl : fp->lrecl;
         f->isv = rf ? rf->recfm == RFILE_RECFM_V
                     : (fp->recfm & _FILE_RECFM_TYPE) == _FILE_RECFM_V;
+        f->isu = rf ? rf->recfm == RFILE_RECFM_U
+                    : (fp->recfm & _FILE_RECFM_TYPE) == _FILE_RECFM_U;
         f->buf = malloc((size_t)f->lrecl + 8);
     }
     if (!f || !f->buf) {
@@ -197,7 +200,11 @@ int roh_stage_fileout(STAGE *s)
                 out = (size_t)len + 4;
             }
         } else if (len > f->lrecl) bad = 1;
-        else {
+        else if (f->isu) {
+            /* RECFM=U: the record is the block, written with its length */
+            memcpy(f->buf, rec, (size_t)len);
+            out = (size_t)len;
+        } else {
             memcpy(f->buf, rec, (size_t)len);
             memset(f->buf + len, ' ', (size_t)(f->lrecl - len));
             out = (size_t)f->lrecl;

@@ -1,6 +1,6 @@
 """The prototype measurements of architecture.md 8.2 (issue #1).
 
-    mbt run measure --target NAME -- [setup|1|2|3|4|5|6|7|all] [--runs N]
+    mbt run measure --target NAME -- [setup|1|1a|1b|2|3|4|5|6|7|all] [--runs N]
 
 Each measurement submits its jobs through mvsMF, keeps the raw spool in
 build/measure/ and prints the numbers it takes from it.  The criteria are
@@ -219,6 +219,84 @@ def m1a(runs):
     return r
 
 
+UDCB = "DCB=(RECFM=U,BLKSIZE=27920)"
+DS_B = f"{HLQ}.ROHR.MEAS.B"
+
+
+def m1b(runs):
+    """Block passing between adjacent file stages (not a row of the table):
+    the same copy with both DDs overridden to RECFM=U, so that < offers a
+    whole block as one record and > writes it as one block.  Controls in
+    the same job: IEBGENER, the record copy and the block copy through
+    libc370 without a pipeline, and the pipeline without I/O."""
+    print("1b Throughput, block passing")
+    u_in = f"//IN DD DSN={DS_A},DISP=SHR,{UDCB}\n"
+    fb_in = f"//IN DD DSN={DS_B},DISP=SHR,\n//         {DCB}\n"
+    u_out = (f"//OUT DD DSN=&&O,DISP=(NEW,DELETE),\n"
+             f"//         UNIT=SYSDA,VOL=SER={BIGVOL},\n"
+             f"//         SPACE=(CYL,(12,2)),{UDCB}\n")
+    parts = [
+        ("iebgener", "IEBGENER", None, None),
+        ("copy_rfile", "ROHCOPY", "RFILE", in_dd() + temp_out()),
+        ("copy_block", "ROHCOPY", "BLOCK", u_in + u_out),
+        ("pipe_records", "PIPE", "< DD:IN | > DD:OUT", in_dd() + temp_out()),
+        ("pipe_blocks", "PIPE", "< DD:IN | > DD:OUT", u_in + u_out),
+        ("rohloop_hole", "PIPE", "rohloop 100000 | hole", ""),
+        ("pipe_empty", "PIPE", "rohloop 1 | hole", ""),
+        ("step_floor", "IEFBR14", None, None),
+    ]
+    body = ""
+    for k in range(runs):
+        for i, (tag, pgm, spec, dds) in enumerate(parts):
+            step = f"B{i}K{k}"
+            if pgm == "IEFBR14":
+                body += f"//{step} EXEC PGM=IEFBR14\n"
+            elif pgm == "IEBGENER":
+                body += (f"//{step} EXEC PGM=IEBGENER\n//SYSPRINT DD SYSOUT=*\n"
+                         f"//SYSUT1 DD DSN={DS_A},DISP=SHR\n"
+                         f"//SYSUT2 DD DSN=&&O,DISP=(NEW,DELETE),\n"
+                         f"//         UNIT=SYSDA,VOL=SER={BIGVOL},\n"
+                         f"//         SPACE=(CYL,(12,2)),{DCB}\n//SYSIN DD DUMMY\n")
+            elif pgm == "ROHCOPY":
+                body += f"//{step} EXEC PGM={pgm},PARM={spec}\n" + steplib() + sysout() + dds
+            else:
+                body += pipe_step(step, spec, dds)
+    # the block-passed copy must still hold 100 000 records of 80 bytes:
+    # write it once to a catalogued data set and count it as FB again
+    body += ("//DELB EXEC PGM=IEFBR14\n"
+             f"//B DD DSN={DS_B},DISP=(MOD,DELETE),\n"
+             "//         UNIT=SYSDA,SPACE=(TRK,1)\n"
+             + pipe_step("VWRITE", "< DD:IN | > DD:OUT",
+                         u_in + f"//OUT DD DSN={DS_B},DISP=(NEW,CATLG,DELETE),\n"
+                         f"//         UNIT=SYSDA,VOL=SER={BIGVOL},\n"
+                         f"//         SPACE=(CYL,(12,2)),{UDCB}\n")
+             + pipe_step("VCOUNT", "< DD:IN | count chars | console", fb_in)
+             + pipe_step("VLINES", "< DD:IN | count | console", fb_in)
+             + "//DELB2 EXEC PGM=IEFBR14\n"
+             f"//B DD DSN={DS_B},DISP=(OLD,DELETE)\n")
+    st, _ = run("ROHM1B", body, "m1b-blocks")
+    r = {}
+    g = [st[f"B0K{k}"]["cpu"] for k in range(runs)]
+    for i, (tag, _, _, _) in enumerate(parts):
+        cpu = [st[f"B{i}K{k}"]["cpu"] for k in range(runs)]
+        r[tag] = {"cpu": cpu, "median": med(cpu), "min": min(cpu), "max": max(cpu),
+                  "ratio": med(cpu) / med(g) if med(g) else None}
+        print(f"  {tag:13} cpu {cpu}  median {med(cpu):.2f}s  range {min(cpu):.2f}-{max(cpu):.2f}"
+              f"  x{r[tag]['ratio']:.2f} IEBGENER")
+    chars = numbers(st["VCOUNT"]["out"])
+    lines = numbers(st["VLINES"]["out"])
+    r["verify"] = {"chars": chars[0] if chars else None, "lines": lines[0] if lines else None,
+                   "ok": bool(chars) and bool(lines) and int(chars[0]) == RECS * 80
+                   and int(lines[0]) == RECS}
+    print(f"  block-passed copy read back as FB: {r['verify']['lines']} records, "
+          f"{r['verify']['chars']} bytes  {'ok' if r['verify']['ok'] else 'WRONG'}")
+    r["pass"] = r["verify"]["ok"] and r["pipe_blocks"]["ratio"] is not None \
+        and r["pipe_blocks"]["ratio"] <= 2.0
+    print(f"  pipe_blocks x{r['pipe_blocks']['ratio']:.2f} (row 1 criterion: at most 2.00)"
+          f"  -> {'PASS' if r['pass'] else 'FAIL'}")
+    return r
+
+
 # ---- 2: storage ---------------------------------------------------------------------
 
 def m2():
@@ -360,14 +438,14 @@ def main():
         runs = int(argv[i + 1])
         del argv[i:i + 2]
     what = argv or ["all"]
-    table = {"1": lambda: m1(runs), "1a": lambda: m1a(runs), "2": m2, "3": m3, "4": m4, "5": m5, "6": m6,
-             "7": lambda: m7(runs)}
+    table = {"1": lambda: m1(runs), "1a": lambda: m1a(runs), "1b": lambda: m1b(runs),
+             "2": m2, "3": m3, "4": m4, "5": m5, "6": m6, "7": lambda: m7(runs)}
     res = {}
     if "setup" in what or "all" in what:
         if not setup():
             raise SystemExit("setup failed")
     for k, fn in table.items():
-        if k in what or ("all" in what and k != "1a"):
+        if k in what or ("all" in what and k not in ("1a", "1b")):
             try:
                 res[k] = fn()
             except MvsMFError as e:
