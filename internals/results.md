@@ -53,10 +53,11 @@ CPU seconds for 100 000 records, medians of 7 runs in one job:
   of stdio record mode, and the build uses -O2.
 - Whether the criterion can be met, by passing blocks between adjacent
   file stages or by cutting the cost of the switch path, or has to be stated
-  as an absolute number per record, is a decision for the architect and is
-  left to the second edition; the criterion in `internals/measurements.md`
-  is unchanged. About 3 us of each switch is C code around the assembler
-  switch (blocking, output, counters); the bare machine switch is 0.4 to
+  as an absolute number per record, was left to the second edition; the
+  criterion in `internals/measurements.md` is unchanged. The answer is
+  below ("Row 1: second pass") and in architecture.md §9: block passing
+  meets the row, the switch path alone does not. About 3 us of each switch
+  was C code around the assembler switch; the bare machine switch is 0.4 to
   0.8 us (row 7).
 
 ## Row 6: how an abend in a stage is handled
@@ -91,6 +92,85 @@ used after the return.
   3-run median in the log of the work (ratio 1.5) was an outlier of a noisy
   period and is not a result.
 
+## Row 1: second pass (2026-12-15)
+
+The investigation for the second edition of the concept
+(architecture.md §9) measured where the time of row 1 goes, what block
+passing between adjacent file stages gains, and what a leaner switch path
+brings. Same method as above: one throwaway container, CPU from IEF374I,
+medians of seven steps interleaved in one job, range given; the host was
+noisier than in the first pass (load 2 to 9 on four cores), so the
+absolute figures differ from the table above and only ratios within one
+job are compared. Harness: `mbt run measure -- 1 1a 1b 7 --runs 7`.
+
+### Block passing and its controls (`1b`), prototype as merged
+
+| Step | CPU, median of 7 | Range | Ratio to IEBGENER |
+|---|---|---|---|
+| IEBGENER | 0.25 s | 0.20 to 0.47 | 1.00 |
+| `ROHCOPY RFILE`: record copy through libc370, no pipeline | 0.42 s | 0.31 to 0.74 | 1.68 |
+| `ROHCOPY BLOCK`: block copy through libc370, no pipeline (both DDs RECFM=U) | 0.11 s | 0.07 to 0.26 | 0.44 |
+| `< a \| > b`, records | 1.34 s | 1.02 to 1.87 | 5.36 |
+| `< a \| > b`, blocks (both DDs overridden to RECFM=U, BLKSIZE 27 920) | 0.19 s | 0.12 to 0.23 | **0.76** |
+| `rohloop 100000 \| hole` | 0.73 s | 0.56 to 1.02 | 2.92 |
+
+The block-passed copy was written once more to a catalogued data set and
+read back with the FB attributes: 100 000 records, 8 000 000 bytes.
+
+### The same job with the leaner switch path
+
+Variant: `roh_block` inlined into the stage API, `readto` blocks in place,
+`rohloop` measures its text once, `>` hands an F record to `rwrite` as it
+is. MVS tests of the variant: 314 assertions passed.
+
+| Step | CPU, median of 7 | Range | Ratio to IEBGENER |
+|---|---|---|---|
+| IEBGENER | 0.24 s | 0.21 to 0.29 | 1.00 |
+| `ROHCOPY RFILE` | 0.42 s | 0.36 to 0.56 | 1.75 |
+| `ROHCOPY BLOCK` | 0.11 s | 0.11 to 0.14 | 0.46 |
+| `< a \| > b`, records | 1.10 s | 1.00 to 1.53 | 4.58 |
+| `< a \| > b`, blocks | 0.19 s | 0.14 to 0.23 | 0.79 |
+| `rohloop 100000 \| hole` | 0.45 s | 0.39 to 0.64 | 1.88 |
+| `rohloop 1 \| hole` (start-up) | 0.07 s | 0.06 to 0.09 | 0.29 |
+| IEFBR14 step | 0.00 s | 0.00 | 0.00 |
+
+### Decomposition (`1a`) and row 7 with the leaner switch path
+
+| Step | Prototype as merged (this pass) | Leaner switch path |
+|---|---|---|
+| `ROHCOPY STDIO` | 1.44 s | 0.86 s |
+| `ROHCOPY RFILE` | 0.78 s | 0.41 s |
+| `rohloop 100000 \| hole` | 1.14 s | 0.56 s |
+| `< a \| hole` | 1.59 s | 0.70 s |
+| `rohloop 100000 \| > b` | 2.37 s | 0.75 s |
+| `< a \| > b` | 2.35 s | 1.00 s |
+| `rohloop 1 \| hole` | 0.08 s | 0.08 s |
+| `ROHSWB`: 2 000 000 bare switches | 0.98 s | 0.64 s |
+| `ROHSWB`: 2 000 000 calls | 1.45 s | 1.03 s |
+
+The two `ROHSWB` steps run code the variant did not touch and differ by
+35 and 29 per cent: this table shows the host's load at the two times as
+much as the variant. The pair of `1b` jobs above, whose controls agree to
+0.01 s, is the comparison; this one is kept for the decomposition. In
+every job the call of a one-line function cost 1.5 to 1.7 times the bare
+switch (0.52 to 0.73 us against 0.32 to 0.49 us).
+
+Row 7 (1 000 000 records through three `copy` stages, 8 switches per
+record): 14.6 us per record and 1.83 us per switch (median of 7 runs, 14.4 to 16.6 s net for 1 000 000 records; prototype: 26.5 to 33.4 s, 3.3 to 4.2 us per switch). The row has no control in its job; the bare switch in the `1a` jobs of the two passes was 0.42 and 0.32 us, so about a quarter of the difference is the host and the rest the variant: a switch through the dispatcher cost ten bare switches in the prototype and 5.7 now.
+
+### Reading
+
+- The record interface of libc370 alone is 1.7 times IEBGENER: no pipeline
+  that moves one record per `rread`/`rwrite` can meet row 1.
+- Block passing between `<` and `>` meets row 1 with room (0.76); what is
+  left above the plain block copy is the start-up of the program
+  (0.07 s for a pipeline of one record against 0.00 s for an
+  IEFBR14 step), not per-record work.
+- The leaner switch path takes 36 per cent off the pipeline without I/O and 15 per cent off the record copy off the record path; it does
+  not reach the criterion on its own.
+- The profile of the switch path (instruction counts on the listing, cost
+  per call and per switch) is in architecture.md §9.2.
+
 ## Reproduce
 
 Against a throw-away target container NAME, in this order:
@@ -101,3 +181,4 @@ Against a throw-away target container NAME, in this order:
    TSTDISP and TSTABEND on the target)
 4. `mbt run measure --target NAME -- setup` (once; creates the big file)
 5. `mbt run measure --target NAME -- 1 2 3 4 5 6 7 --runs 5`
+6. for the second pass of row 1: `mbt run measure --target NAME -- 1a 1b 7 --runs 7`

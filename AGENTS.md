@@ -11,10 +11,11 @@ updates the document in the same PR or does not happen.
 
 ## Status
 
-**Prototype.** The feasibility prototype of architecture.md §8.2 is on the
-branch of its pull request: dispatcher, parser, a small set of stages and the
-measurement harness (`mbt run measure`). Results are in `internals/results.md`.
-It is not version 1. The maintainer releases each further step separately;
+**Prototype.** The feasibility prototype of architecture.md §8.2 is merged
+and was accepted as a feasibility study on 2026-12-15: dispatcher, parser, a
+small set of stages and the measurement harness (`mbt run measure`). Results
+are in `internals/results.md`, the throughput findings in architecture.md
+§9. It is not version 1. The maintainer releases each further step separately;
 do not start version 1 without that release, and do not open GitHub issues
 for work that has not been released.
 

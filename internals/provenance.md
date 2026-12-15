@@ -32,3 +32,6 @@ as our own decision.
 | The count of switches is the count of machine-level context switches | own decision | 2026-12-01 |
 | Region storage of a run is the drop of the largest free block of the region, measured to 256 bytes | own decision | 2026-12-01 |
 | Messages with the prefix `ROH` (numbers 001 to 015, 020, 030 to 034, 090 to 094): own numbers and texts | own decision | 2026-12-01 |
+| A `<` whose consumer takes blocks offers each block as one record; `>` writes it as one block (block passing between adjacent file stages, architecture.md 9.3) | own decision | 2026-12-15 |
+| A RECFM=U data set is read and written as blocks of their own length: a record is the block | own decision, from the libc370 headers | 2026-12-15 |
+| The stage API blocks without a call but the machine switch; a waiting `readto` blocks in place | own decision | 2026-12-15 |

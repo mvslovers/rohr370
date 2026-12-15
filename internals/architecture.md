@@ -1,7 +1,9 @@
 # ROHR/370: architecture
 
-First edition, 2026-12-01. This is the concept the product is built from.
-It is a design, not a status: nothing described here exists yet. Every
+First edition, 2026-12-01; §9 added 2026-12-15 with the measured answers
+on throughput after the prototype. This is the concept the product is
+built from. It is a design, not a status: apart from the prototype of §8.2,
+nothing described here exists yet. Every
 statement about the other products of the mvslovers ecosystem cites the
 file and line it rests on; statements about the model, CMS Pipelines, come
 from its public documentation (§7). Where the author is not sure, the text
@@ -586,13 +588,245 @@ this document.
 
 ### 8.4 Open points for the second edition
 
-1. Measured numbers from §8.2 instead of the estimates in §2.
+1. Measured numbers from §8.2 instead of the estimates in §2 (storage and
+   stacks are in `internals/results.md`; throughput is answered in §9).
 2. Region sizes of the TK5 logon procedures and the share that load module
    and QSAM buffers take of them.
 3. Exact return codes and commit levels of the model from its manual, with
    an entry in the provenance log.
 4. Whether `listcat` can use mvsMF's catalog code.
-5. ESTAE behaviour on an abend on a stage stack (§8.2, row "Abend").
+5. ESTAE behaviour on an abend on a stage stack (§8.2, row "Abend"):
+   measured in the prototype, `internals/results.md`, row 6.
+6. A block interface on libc370's RFILE, and a locate form of `rread`, for
+   the file stages of version 1 (§9.3).
+7. The search loop of `locate` (§9.5).
+
+## 9. Throughput: where the time goes, and block passing
+
+Added 2026-12-15 for the second edition, after the prototype (§8.2) was
+accepted as a feasibility study with row 1 of its table not met: `< a | > b`
+took 5.2 times the CPU of an IEBGENER copy of the same file against a
+criterion of at most 2 (`internals/results.md`). The criterion was not
+changed. This section answers, with measurements, where the time goes,
+what block passing between adjacent file stages gains and costs, whether
+the number of switches per record can fall further, and what follows for
+row 1. The raw figures are in `internals/results.md`, "Row 1: second
+pass"; the harness is `mbt run measure -- 1a 1b 7`.
+
+### 9.1 Method
+
+- One throwaway MVS/CE container with one Hercules CPU on a shared four-core
+  host whose load was between 2 and 9 during the runs. CPU time of the job
+  step from IEF374I, never wall-clock time. Under host load the CPU time
+  of one and the same step varies by a factor of two to three (observed
+  here and in the first pass; the mechanism in Hercules was not looked
+  up), so every figure below is the median of seven steps interleaved with
+  their controls in one job, with the range given, and the ratios are
+  between medians of the same job.
+- Controls in every job: an IEBGENER copy of the same 100 000 records
+  (FB 80, BLKSIZE 27 920); the same copy record by record through libc370's
+  RFILE interface without a pipeline (`ROHCOPY RFILE`); the same copy block
+  by block through RFILE with both DDs overridden to RECFM=U (`ROHCOPY
+  BLOCK`); a pipeline of one record (the start-up); an IEFBR14 step (what a
+  step costs before any program runs).
+- The instruction counts come from the cc370 `-O2` listing (`cc370 -S`) of
+  the prototype; the path of one record through `rohloop | hole` was walked
+  by hand and summed per function. The cost per instruction follows from
+  two steps of `ROHSWB`: two million bare switches and two million calls
+  of a one-line function in another module.
+
+### 9.2 Profile of the switch path
+
+**What a call costs.** Every cc370 function enters through `PDPPRLG` and
+leaves through `PDPEPIL` (`cc370/macros/pdpprlg.macro`, `pdpepil.macro`):
+`STM 14,12`, the frame from the next-available byte at `76(R13)` with
+three stores, the base register, then `L 13`, `LM 0,12`, `BR 14`, 17
+instructions in the callee, plus the argument stores, `LA 1`, `L 15,=V()`,
+`BALR` in the caller. Measured: 0.52 to 0.73 us per call of a one-line function
+(two million calls, 1.03 to 1.45 s depending on host load), against 0.32
+to 0.49 us for a bare machine switch (`PIPSWAP`: `STM`, two loads, store,
+load, `LM`, `BR`, two million switches, 0.64 to 0.98 s). In every job the
+call cost 1.5 to 1.7 times the switch.
+
+**The path of one record.** `rohloop | hole` moves one record over one
+stream with two switches and nothing else. Counted on the listing, the
+prototype as merged ran about 450 instructions per record:
+
+| Part of the path | Instructions | Share |
+|---|---|---|
+| Linkage of six C calls (`strlen`, `pipe_output`, `roh_block` twice, `pipe_readto`, `pipe_peekto`): prologue, epilogue, argument stores | about 130 | 29 % |
+| The two machine switches with their call sequences | 26 | 6 % |
+| `pipe_output` body: level and abort checks, bounds of length and stream, severed flags, offer, wake-up of the consumer on the ready list, re-check after the switch | about 90 | 20 % |
+| `pipe_readto` falling through to `pipe_peekto` (no record offered yet), then the consume and the wake-up of the producer | about 115 | 26 % |
+| `roh_block` twice: dequeue from the ready list, guard words, counter, switch | about 100 | 22 % |
+| Stage loops of `rohloop` and `hole` | about 35 | 8 % |
+
+Of the roughly 225 instructions per switch, the switch counter takes 4
+and the guard check 7. Measured, the same path cost 6.5 to 10.6 us per
+record in the two jobs of this pass (0.73 and 1.14 s minus the 0.08 s
+start-up, 100 000 records), 14 to 23 ns per instruction depending on host
+load, in the same proportion as the two `ROHSWB` steps of the same jobs. So the 3 us around `PIPSWAP`
+are not one thing: about a third is call linkage, the rest is the state
+bookkeeping a generic stage API does on every call, and the dispatcher's
+counters and guard are under five per cent of it.
+
+**What cutting the path gains.** A variant with no call but the switch on
+the hot path (`roh_block` inlined into the stage API, `pipe_readto`
+blocking in place instead of through `pipe_peekto`, `rohloop` measuring
+its text once, `>` handing an F record to `rwrite` where it is because
+`rwrite` pads to LRECL itself) was built and measured in the same way:
+
+| Step | Before (median of 7) | After (median of 7) | Ratio to IEBGENER before / after |
+|---|---|---|---|
+| `rohloop 100000 \| hole` | 0.73 s | 0.45 s | 2.92 / 1.88 |
+| `< a \| > b` records | 1.34 s | 1.10 s | 5.36 / 4.58 |
+| Row 7, per switch (1 000 000 records, three `copy` stages) | 3.3 to 4.2 us | 1.8 (median of 7, best 1.79) us | |
+
+Normalised to the IEBGENER control of the same job, the pipeline without I/O fell from 2.92 to 1.88 times IEBGENER (36 per cent), the record copy from 5.36 to 4.58 (15 per cent); the controls that did not change (record copy and block copy through libc370 without a pipeline) came out the same in both jobs to 0.01 s. Per record the handoff is now 3.8 us against 6.5 us in the same job pair. A leaner design still, with the stage API as inline
+functions in the stage code and a direct switch to the partner stage, is
+estimated at 80 to 100 instructions per record and stream, about 2 us:
+five times less than today, still three times the bare switch, and it
+would leave the file stages' record-by-record I/O untouched, which alone
+is 1.7 times IEBGENER (§9.3). **Cutting the C path cannot bring row 1
+under 2; it brings 25 to 40 per cent.**
+
+### 9.3 Block passing between adjacent file stages
+
+**What it gains.** Measured in one job (medians of seven, range in
+`internals/results.md`):
+
+| Step | CPU | Ratio to IEBGENER |
+|---|---|---|
+| IEBGENER | 0.25 s | 1.00 |
+| Record copy through RFILE, no pipeline | 0.42 s | 1.68 |
+| Block copy through RFILE, no pipeline | 0.11 s | 0.44 |
+| `< a \| > b`, records (the prototype) | 1.34 s | 5.36 |
+| `< a \| > b`, blocks (both DDs overridden to RECFM=U, so that `<` offers each block as one record and `>` writes it as one block) | 0.19 s | **0.76** |
+| `rohloop 100000 \| hole` | 0.73 s | 2.92 |
+| Pipeline of one record (start-up) | 0.07 s | |
+| IEFBR14 step | 0.00 s | |
+
+The block-passed copy was read back as FB and counted: 100 000 records,
+8 000 000 bytes. Three things follow. The record-by-record interface of
+libc370 alone (no pipeline) is already outside the criterion: the row
+cannot be met by any pipeline that moves one record per call through
+RFILE. A block copy in C through libc370 is 2.3 times faster than
+IEBGENER. With blocks between `<` and `>` the pipeline is 287 handoffs
+instead of 100 000, and `< a | > b` meets row 1 with room to spare; what
+remains above the plain block copy is the fixed start-up of the PIPE
+program (0.07 s, against 0.00 s for an IEFBR14 step: libc370
+initialisation, the load module, SYSIN and the parser), not per-record
+work.
+
+**How version 1 does it.** The measurement used a JCL override to get
+blocks; the product negotiates them:
+
+1. A consumer that can take blocks (`>`, `>>`, later `hole`) marks its
+   input stream before it commits to level 0: `pipe_takeblocks(s, 0)`.
+   A producer that has blocks (`<`) asks after its commit whether the
+   consumer of its output stream takes them. Commit 0 is the barrier, so
+   the answer is final before the first read.
+2. In block mode `<` reads blocks and offers each block as one record,
+   with a block flag and the data set attributes (RECFM, LRECL, BLKSIZE)
+   in the stream block. The record is still address and length; nothing
+   else in the core changes.
+3. `>` with identical attributes writes the block as it is. With other
+   attributes (another LRECL or BLKSIZE, F to V) it walks the records of
+   the block and blocks them again in its own buffer, in a loop without a
+   switch; every check record mode makes (a record longer than LRECL) is
+   made there, at the record.
+4. Block reads and writes need an interface libc370 does not have today:
+   `rread` deblocks inside `__aread` and copies the record out. Version 1
+   needs either a block interface on RFILE (read a block, write a block,
+   with the block length from the IOB residual count) or the file stages'
+   own BSAM DCBs through `mvs/osio.h`. The first is the smaller change and
+   serves other products; it goes to libc370 as an issue. The same change
+   should give `rread` a locate form that returns the address inside the
+   block buffer instead of copying: `<` in record mode then offers that
+   address directly, one copy and one call less per record, which the
+   ownership rule allows because `<` reads the next record only after
+   `output` returned.
+
+**What it costs in semantics.**
+
+- *Record delay:* none. Zero record delay (§1.4, item 1) is a property of
+  a filter stage; block mode exists only where no stage sits between the
+  two file stages. The moment a filter is inserted, both sides fall back
+  to records without any change to the specification.
+- *Commit levels:* unchanged. The negotiation happens before level 0 and
+  the barrier (§1.4, item 3) is what makes it safe.
+- *End of stream:* unchanged. `>` never ends before `<`; when `<` ends, the
+  last block is short and is offered with its real length; an error in `>`
+  severs the stream and `<` sees 12 on its next `output`, as with records.
+- *Return codes and messages:* unchanged. An error is reported at the
+  record in record mode and at the record inside the reblocking loop in
+  block mode; with identical attributes no per-record error is possible.
+  The output written so far is whole blocks in both modes, because the
+  access method writes blocks anyway.
+- *Fidelity to the model:* the model knows no blocks; its files are records.
+  A user sees the same records, the same return codes and messages; only
+  the CPU time and the I/O count of the step differ. The specification
+  does not change, there is no option to set; block mode is an
+  implementation of `< a | > b`, not a feature.
+- *Deviations we must document:* a RECFM=U data set on either side is
+  handled as blocks of its own length (a record is the block), which is
+  what a user of such a data set expects on MVS and what the measurement
+  relied on.
+
+### 9.4 Switches per record
+
+The prototype makes two switches per record and stream: `output` hands the
+processor to the consumer, and the consumer hands it back when it blocks
+for the next record. Three `copy` stages are four streams, eight switches
+(row 7: 8 000 015 switches for 1 000 000 records, including start and
+end). This is the floor of the protocol of §1.1: as long as `output`
+returns only after the consumer consumed, the processor must cross the
+stream twice per record. The direct handoff already took the dispatcher
+out of the path (16 to 8 per record during the prototype), and bypassing
+the ready list for the partner stage would save about 10 of the 225
+instructions per switch; it is not worth a special case.
+
+Fewer than two switches per record and stream means more than one record
+per handoff: a producer that owns several stable buffers offers them
+together. For `<` that is exactly block passing (349 records per handoff
+with FB 80 and half-track blocks). For filters it would break the
+ownership rule (one output buffer that grows, §1.2) and, with `fanout`
+later, the order of records a user can observe. So the answer is: the
+switch count per record falls only where a stage has blocks, and nowhere
+else in version 1. The cost of a switch is the lever for the record path
+(§9.2), the number of switches is the lever for file-to-file copies
+(§9.3).
+
+### 9.5 Result for row 1, and what the maintainer decides
+
+With block passing, `< a | > b` meets row 1 as written (0.76 against at
+most 2.0). Block passing therefore becomes a requirement of version 1, and
+the "Done when" of the file stages names the row. But a row met by
+passing blocks no longer measures the record path, which is what the row
+was written for, and the table's second pipeline (`< a | locate /x/ |
+count | console`) has no criterion at all. The author recommends, for the
+maintainer to decide:
+
+1. Row 1 stays as it is and is met with block passing (§9.3).
+2. A new row for the record path, measured as the pipeline without I/O:
+   `rohloop 100 000 | hole` minus the one-record pipeline, in the same job
+   as an IEBGENER copy of 100 000 records. Proposed criterion for version
+   1: **at most 1.5 times that IEBGENER step** (1.58 today with the leaner
+   switch path, 2.6 in the prototype, both from the `1b` job pair). The
+   ratio keeps the unit of row 1 and is robust against the host's load,
+   which an absolute figure (3.8 us per record and stream today, 6.5 us in
+   the prototype) is not; if the maintainer prefers the absolute form, it
+   needs re-basing whenever the container or the host changes.
+3. `< a | locate /x/ | count | console` keeps its place as a measurement
+   without criterion: its 43 us per record are dominated by the naive
+   search loop of `locate` (63 positions times about ten instructions for
+   a pattern near the end of a 64-byte text), which is a stage's work,
+   not the dispatcher's, and is fixed in version 1 with `memchr` on the
+   first byte of the pattern.
+
+Row 1 as the only throughput criterion would, once met by blocks, say
+nothing about the pipeline most users write; the second row says it in a
+unit that does not depend on what IEBGENER does.
 
 ## Appendix A: stage API in C (sketch, for discussion)
 
