@@ -290,12 +290,13 @@ static int st_rohloop(STAGE *s)
 {
     const char *arg = pipe_arg(s), *text = arg;
     long        n = number(arg, &text), i;
-    int         rc = pipe_commit(s, 0);
+    int         len, rc = pipe_commit(s, 0);
 
     if (rc) return rc;
     if (!*text) text = "x";
+    len = (int)strlen(text);
     for (i = 0; i < n; i++)
-        if ((rc = pipe_output(s, 0, text, (int)strlen(text))) != 0) break;
+        if ((rc = pipe_output(s, 0, text, len)) != 0) break;
     return rc == ROH_EOF ? 0 : rc;
 }
 
